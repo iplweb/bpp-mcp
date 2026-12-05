@@ -33,6 +33,13 @@ NARZEDZIA = {
     "zapytanie_autor",
     "zapytanie_autorzy",
     "djangoql_schema",
+    "redakcja_pola",
+    "redakcja_dopasuj",
+    "utworz_prace",
+    "zmien_prace",
+    "dolacz_plik",
+    "historia_pracy",
+    "przywroc_wersje_pracy",
 }
 
 

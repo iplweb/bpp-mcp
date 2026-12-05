@@ -14,10 +14,41 @@
 | `zapytanie_autorzy(q, limit=25, offset=0)` | **wykonaj** DjangoQL po wpisach autorstwa (`bpp.Autorzy`) — autoryzowane |
 | `djangoql_schema(model="rekord", sekcje=None)` | schemat DjangoQL-dla-LLM: rdzeń `rekord`/`autor`/`autorzy`, sekcje relacyjne na żądanie |
 
-Wszystkie narzędzia są **tylko do odczytu** i od 0.4.2 ogłaszają to klientowi
+Powyższe narzędzia są **tylko do odczytu** i od 0.4.2 ogłaszają to klientowi
 adnotacjami MCP (`readOnlyHint: true`, `idempotentHint: true`,
 `openWorldHint: false`) — klienci pytający o zgodę przed narzędziem
 zapisującym (np. ChatGPT) nie muszą potwierdzać każdego wywołania.
+
+## Redagowanie prac (od 0.5.0)
+
+Tworzenie i poprawianie wydawnictw ciągłych i zwartych — np. „wrzuć mi ten
+PDF do bazy”. Wymaga instancji BPP z endpointami `/api/v1/redakcja/`,
+włączonego tam przełącznika „Pozwól redagować rekordy przez API i asystentów
+AI”, konta redaktora (grupa „wprowadzanie danych”) i tokenu z zakresem
+`write` (ekran zgody pyta wtedy o „odczyt i zapis”; token sprzed aktualizacji
+wymaga ponownego połączenia).
+
+| Narzędzie | Rola |
+|---|---|
+| `redakcja_pola(typ)` | pola rekordu do ustawienia, z wartościami małych słowników |
+| `redakcja_dopasuj(autorzy?, zrodlo?, praca?)` | dopasowanie autorów, czasopisma i duplikatów — bez zapisu |
+| `utworz_prace(typ, dane, autorzy?, zatwierdz=False, token?)` | dodaj pracę |
+| `zmien_prace(typ, id, zmiany?, autorzy?, zatwierdz=False, token?)` | popraw pola i/lub listę autorów |
+| `dolacz_plik(typ, id, sciezka? \| plik_base64? + nazwa_pliku?, rodzaj?, tryb_dostepu?, zatwierdz=False, token?)` | dołącz plik (PDF) do rekordu |
+| `historia_pracy(typ, id)` | wersje rekordu: kto, kiedy, skąd |
+| `przywroc_wersje_pracy(typ, id, wersja, zatwierdz=False, token?)` | cofnij rekord do wcześniejszej wersji |
+
+Każdy zapis ma **dwa kroki**: wywołanie bez `zatwierdz` zwraca podgląd
+(rekord, autorzy, opis bibliograficzny, zmiany, błędy, ostrzeżenia
+o duplikatach) i `token`; zapis wymaga ponownego wywołania z identycznymi
+argumentami, `zatwierdz=true` i tym tokenem. BPP odrzuca zapis bez
+podglądu, ze zmienioną treścią albo po równoległej zmianie rekordu.
+Każdy zapis trafia do historii rekordu z nazwiskiem użytkownika i nazwą
+aplikacji — można go cofnąć narzędziem albo w module redagowania.
+
+`sciezka` w `dolacz_plik` działa tylko w lokalnym bpp-mcp (stdio); serwer
+hostowany przyjmuje wyłącznie `plik_base64`. Narzędzia zapisujące mają
+`readOnlyHint: false`, więc klient może prosić o potwierdzenie wywołania.
 
 !!! warning "Zapytania DjangoQL (`zapytanie_*`) są AUTORYZOWANE"
     Endpointy `/api/v1/zapytanie/{rekord,autor,autorzy}/` wymagają `Bearer` (tryb

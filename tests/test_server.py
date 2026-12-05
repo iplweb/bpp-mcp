@@ -1,7 +1,7 @@
 from bpp_mcp.server import mcp
 
 
-async def test_zarejestrowano_jedenascie_narzedzi():
+async def test_zarejestrowano_wszystkie_narzedzia():
     narzedzia = await mcp.list_tools()
     nazwy = {n.name for n in narzedzia}
     assert nazwy == {
@@ -16,6 +16,13 @@ async def test_zarejestrowano_jedenascie_narzedzi():
         "zapytanie_autor",
         "zapytanie_autorzy",
         "djangoql_schema",
+        "redakcja_pola",
+        "redakcja_dopasuj",
+        "utworz_prace",
+        "zmien_prace",
+        "dolacz_plik",
+        "historia_pracy",
+        "przywroc_wersje_pracy",
     }
 
 

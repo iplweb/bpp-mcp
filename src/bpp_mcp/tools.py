@@ -632,3 +632,184 @@ async def djangoql_schema(
         "sekcje_dostepne": [n for n in rozlozony.sekcje if n != rozlozony.korzen],
         "jak_zlozyc": _JAK_ZLOZYC,
     }
+
+
+# --- Redagowanie prac (/api/v1/redakcja/, BPP z zakresem OAuth ``write``) ---
+#
+# Każda operacja zapisu ma dwa kroki: wywołanie bez ``zatwierdz`` zwraca
+# podgląd (co się zmieni, ostrzeżenia, ``token``), a zapis wymaga
+# ``zatwierdz=True`` i tego tokenu przy IDENTYCZNEJ treści. Serwer wiąże token
+# z treścią i ze stanem rekordu, więc model nie zapisze niczego, czego wcześniej
+# nie pokazał użytkownikowi. Spec po stronie BPP:
+# docs/deweloper/spec-redakcja-przez-api-i-mcp.md
+
+TYPY_REDAKCJI = ("wydawnictwo_ciagle", "wydawnictwo_zwarte")
+
+#: Sufit pliku przesyłanego narzędziem (base64 w argumencie albo ścieżka
+#: lokalna). Serwer BPP ma własny limit (domyślnie 50 MB).
+MAKS_ROZMIAR_PLIKU = 50 * 1024 * 1024
+
+
+def _typ_redakcji(typ: str) -> str:
+    if typ not in TYPY_REDAKCJI:
+        raise BppError(
+            f"Nieznany typ '{typ}'. Redagować można: {', '.join(TYPY_REDAKCJI)}."
+        )
+    return typ
+
+
+def _rekord_id(id: int | str) -> int:
+    try:
+        return int(id)
+    except (TypeError, ValueError) as exc:
+        raise BppError(f"ID rekordu musi być liczbą, dostałem {id!r}.") from exc
+
+
+def _sterowanie(zatwierdz: bool, token: str | None) -> dict[str, Any]:
+    if zatwierdz:
+        return {"zatwierdz": True, "token": token}
+    return {}
+
+
+async def redakcja_pola(client: BppClient, typ: str) -> dict[str, Any]:
+    """Pola rekordu, które można ustawić (z małymi słownikami wartości)."""
+    return await client.get_json(
+        f"redakcja/pola/{_typ_redakcji(typ)}/", use_cache=False
+    )
+
+
+async def redakcja_dopasuj(
+    client: BppClient,
+    autorzy: list[dict[str, Any]] | None = None,
+    zrodlo: dict[str, Any] | None = None,
+    praca: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Dopasowanie autorów, źródła i duplikatów bez zapisu."""
+    tresc: dict[str, Any] = {}
+    if autorzy is not None:
+        tresc["autorzy"] = autorzy
+    if zrodlo is not None:
+        tresc["zrodlo"] = zrodlo
+    if praca is not None:
+        tresc["praca"] = praca
+    if not tresc:
+        raise BppError("Podaj co najmniej jedno z: autorzy, zrodlo, praca.")
+    return await client.post_json("redakcja/dopasuj/", tresc)
+
+
+async def utworz_prace(
+    client: BppClient,
+    typ: str,
+    dane: dict[str, Any],
+    autorzy: list[dict[str, Any]] | None = None,
+    zatwierdz: bool = False,
+    token: str | None = None,
+) -> dict[str, Any]:
+    tresc: dict[str, Any] = {"dane": dane, "autorzy": autorzy or []}
+    return await client.post_json(
+        f"redakcja/{_typ_redakcji(typ)}/", {**tresc, **_sterowanie(zatwierdz, token)}
+    )
+
+
+async def zmien_prace(
+    client: BppClient,
+    typ: str,
+    id: int | str,
+    zmiany: dict[str, Any] | None = None,
+    autorzy: list[dict[str, Any]] | None = None,
+    zatwierdz: bool = False,
+    token: str | None = None,
+) -> dict[str, Any]:
+    tresc: dict[str, Any] = {}
+    if zmiany:
+        tresc["zmiany"] = zmiany
+    if autorzy is not None:
+        tresc["autorzy"] = autorzy
+    if not tresc:
+        raise BppError("Podaj „zmiany” (pola) i/lub „autorzy” (pełna lista).")
+    return await client.post_json(
+        f"redakcja/{_typ_redakcji(typ)}/{_rekord_id(id)}/zmien/",
+        {**tresc, **_sterowanie(zatwierdz, token)},
+    )
+
+
+def _wczytaj_plik_lokalny(client: BppClient, sciezka: str) -> tuple[bytes, str]:
+    """Plik z dysku — WYŁĄCZNIE w trybie lokalnym (stdio).
+
+    W serwerze hostowanym (http, w procesie BPP) ścieżka wskazywałaby dysk
+    SERWERA, czyli dawałaby każdemu użytkownikowi odczyt cudzych plików
+    i wysłanie ich do bazy — dlatego tam jest odrzucana.
+    """
+    if client.tryb_auth is not TrybAuth.LOKALNY:
+        raise BppError(
+            "Parametr 'sciezka' działa tylko w lokalnym bpp-mcp (stdio). Tutaj "
+            "przekaż plik jako 'plik_base64' z 'nazwa_pliku'."
+        )
+    from pathlib import Path
+
+    plik = Path(sciezka).expanduser()
+    try:
+        rozmiar = plik.stat().st_size
+    except OSError as exc:
+        raise BppError(f"Nie mogę otworzyć pliku {sciezka}: {exc}") from exc
+    if rozmiar > MAKS_ROZMIAR_PLIKU:
+        raise BppError(f"Plik ma {rozmiar // (1024 * 1024)} MB — limit to 50 MB.")
+    try:
+        return plik.read_bytes(), plik.name
+    except OSError as exc:
+        raise BppError(f"Nie mogę odczytać pliku {sciezka}: {exc}") from exc
+
+
+async def dolacz_plik(
+    client: BppClient,
+    typ: str,
+    id: int | str,
+    sciezka: str | None = None,
+    plik_base64: str | None = None,
+    nazwa_pliku: str | None = None,
+    rodzaj: str | None = None,
+    tryb_dostepu: str | None = None,
+    zatwierdz: bool = False,
+    token: str | None = None,
+) -> dict[str, Any]:
+    url = f"redakcja/{_typ_redakcji(typ)}/{_rekord_id(id)}/plik/"
+    pola: dict[str, Any] = {}
+    if rodzaj:
+        pola["rodzaj"] = rodzaj
+    if tryb_dostepu:
+        pola["tryb_dostepu"] = tryb_dostepu
+    pola.update(_sterowanie(zatwierdz, token))
+    if sciezka:
+        bajty, nazwa = _wczytaj_plik_lokalny(client, sciezka)
+        nazwa = nazwa_pliku or nazwa
+        return await client.post_json(
+            url, pola, files={"plik": (nazwa, bajty, "application/octet-stream")}
+        )
+    if not plik_base64:
+        raise BppError("Podaj 'plik_base64' (z 'nazwa_pliku') albo 'sciezka'.")
+    if len(plik_base64) > MAKS_ROZMIAR_PLIKU * 4 // 3 + 4:
+        raise BppError("Plik jest za duży — limit to 50 MB.")
+    return await client.post_json(
+        url,
+        {**pola, "plik_base64": plik_base64, "nazwa_pliku": nazwa_pliku or "plik.pdf"},
+    )
+
+
+async def historia_pracy(client: BppClient, typ: str, id: int | str) -> dict[str, Any]:
+    return await client.get_json(
+        f"redakcja/{_typ_redakcji(typ)}/{_rekord_id(id)}/historia/", use_cache=False
+    )
+
+
+async def przywroc_wersje_pracy(
+    client: BppClient,
+    typ: str,
+    id: int | str,
+    wersja: int,
+    zatwierdz: bool = False,
+    token: str | None = None,
+) -> dict[str, Any]:
+    return await client.post_json(
+        f"redakcja/{_typ_redakcji(typ)}/{_rekord_id(id)}/przywroc/",
+        {"wersja": wersja, **_sterowanie(zatwierdz, token)},
+    )
