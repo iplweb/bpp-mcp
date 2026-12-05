@@ -318,10 +318,174 @@ ADNOTACJE_TYLKO_ODCZYT = ToolAnnotations(
 )
 
 
-def register_tools(mcp: MCPServer) -> None:
-    """Zarejestruj 11 narzędzi + prompt na danej instancji ``MCPServer``.
+# --- Redagowanie prac --------------------------------------------------------
+#
+# Narzędzia zapisujące mają ``read_only_hint=False`` — klient (Claude, ChatGPT)
+# może prosić użytkownika o potwierdzenie wywołania; to pożądane. Same
+# zabezpieczenia są po stronie BPP: zakres OAuth ``write``, grupa redaktorów,
+# przełącznik uczelni i token z podglądu (zapis bez wcześniejszego podglądu
+# jest odrzucany).
 
-    Każde narzędzie dostaje :data:`ADNOTACJE_TYLKO_ODCZYT` przez argument
+ADNOTACJE_ZAPIS = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=False,
+    open_world_hint=False,
+)
+
+_DWA_KROKI = (
+    " ZAWSZE dwa kroki: (1) wywołaj bez zatwierdz — dostaniesz podgląd "
+    "(rekord, autorzy, opis bibliograficzny, zmiany, bledy, ostrzezenia) i "
+    "token; pokaż podgląd użytkownikowi, zwłaszcza ostrzeżenia (duplikaty, "
+    "dopasowani autorzy); (2) dopiero po jego wyraźnej zgodzie wywołaj "
+    "PONOWNIE z IDENTYCZNYMI argumentami oraz zatwierdz=true i token. Gdy "
+    "podgląd ma bledy (mozna_zatwierdzic=false) — popraw dane (np. wybierz "
+    "autora z kandydaci_autorow po rozmowie z użytkownikiem) i zrób podgląd "
+    "jeszcze raz. Każdy zapis trafia do historii rekordu (historia_pracy) i da "
+    "się go cofnąć (przywroc_wersje_pracy)."
+)
+
+
+async def redakcja_pola(ctx: Context, typ: str) -> dict[str, Any]:
+    """Lista pól rekordu do utworz_prace/zmien_prace (typ: wydawnictwo_ciagle =
+    artykuł w czasopiśmie, wydawnictwo_zwarte = książka/rozdział): nazwa,
+    rodzaj, czy wymagane, a dla słowników — dopuszczalne wartości (ID, skrót,
+    nazwa). Sprawdź tu nazwy pól zamiast je zgadywać."""
+    return await tools.redakcja_pola(await _client(ctx), typ)
+
+
+async def redakcja_dopasuj(
+    ctx: Context,
+    autorzy: list[dict[str, Any]] | None = None,
+    zrodlo: dict[str, Any] | None = None,
+    praca: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Dopasuj dane z bazą BPP bez zapisu. autorzy: [{nazwisko, imiona,
+    orcid?}] → dopasowany autor i kandydaci z pewnością; zrodlo: {tytul,
+    issn?, e_issn?} → kandydaci czasopism (ID do pola „zrodlo”); praca: {tytul,
+    rok, doi?, isbn?} → możliwe duplikaty już obecne w bazie. Użyj przed
+    utworz_prace, żeby wyjaśnić z użytkownikiem niejednoznaczności."""
+    return await tools.redakcja_dopasuj(await _client(ctx), autorzy, zrodlo, praca)
+
+
+async def utworz_prace(
+    ctx: Context,
+    typ: str,
+    dane: dict[str, Any],
+    autorzy: list[dict[str, Any]] | None = None,
+    zatwierdz: bool = False,
+    token: str | None = None,
+) -> dict[str, Any]:
+    """Dodaj pracę do BPP — np. gdy użytkownik wkleja PDF i prosi „wrzuć to do
+    bazy”: wyciągnij z PDF-a metadane, sprawdź pola (redakcja_pola) i
+    dopasowania (redakcja_dopasuj), potem to narzędzie.
+
+    typ: wydawnictwo_ciagle (artykuł) albo wydawnictwo_zwarte (książka,
+    rozdział). dane: pola rekordu, np. tytul_oryginalny, rok, zrodlo (ID),
+    charakter_formalny, jezyk, typ_kbn (ID albo skrót), tom, nr_zeszytu,
+    strony, doi, www, slowa_kluczowe (lista). autorzy: lista w kolejności z
+    PDF-a; pozycja: {autor: ID} albo {nazwisko, imiona, orcid?}, opcjonalnie
+    jednostka (ID), dyscyplina (ID albo kod np. "3.2"), typ_odpowiedzialnosci
+    ("aut."/"red."), zapisany_jako (jak w PDF-ie, np. "Kowalski J."), afiliuje,
+    utworz_autora=true (gdy osoby nie ma w bazie — tylko po potwierdzeniu
+    przez użytkownika)."""
+    return await tools.utworz_prace(
+        await _client(ctx), typ, dane, autorzy, zatwierdz, token
+    )
+
+
+utworz_prace.__doc__ += _DWA_KROKI
+
+
+async def zmien_prace(
+    ctx: Context,
+    typ: str,
+    id: int,
+    zmiany: dict[str, Any] | None = None,
+    autorzy: list[dict[str, Any]] | None = None,
+    zatwierdz: bool = False,
+    token: str | None = None,
+) -> dict[str, Any]:
+    """Popraw istniejącą pracę. zmiany: tylko pola do zmiany (nazwy jak
+    w redakcja_pola; null/"" czyści pole). autorzy (opcjonalnie): PEŁNA
+    docelowa lista w kolejności — istniejące pozycje wskazuj przez
+    {id_autorstwa: …} (z podglądu albo pobierz_rekord; pozostałe klucze
+    zmieniają tylko podane wartości), nowe jak w utworz_prace; pozycje
+    pominięte zostaną usunięte."""
+    return await tools.zmien_prace(
+        await _client(ctx), typ, id, zmiany, autorzy, zatwierdz, token
+    )
+
+
+zmien_prace.__doc__ += _DWA_KROKI
+
+
+async def dolacz_plik(
+    ctx: Context,
+    typ: str,
+    id: int,
+    sciezka: str | None = None,
+    plik_base64: str | None = None,
+    nazwa_pliku: str | None = None,
+    rodzaj: str | None = None,
+    tryb_dostepu: str | None = None,
+    zatwierdz: bool = False,
+    token: str | None = None,
+) -> dict[str, Any]:
+    """Dołącz plik (np. PDF pracy) do rekordu jako element repozytorium.
+    sciezka: plik na dysku użytkownika (tylko lokalny bpp-mcp) ALBO
+    plik_base64 + nazwa_pliku. rodzaj: opis (domyślnie "pełny tekst").
+    tryb_dostepu: niejawny (domyślnie) / tylko_w_sieci / jawny — jawny
+    publikuje plik, ustaw go tylko na wyraźne życzenie użytkownika. Limit
+    50 MB."""
+    return await tools.dolacz_plik(
+        await _client(ctx),
+        typ,
+        id,
+        sciezka,
+        plik_base64,
+        nazwa_pliku,
+        rodzaj,
+        tryb_dostepu,
+        zatwierdz,
+        token,
+    )
+
+
+dolacz_plik.__doc__ += _DWA_KROKI
+
+
+async def historia_pracy(ctx: Context, typ: str, id: int) -> dict[str, Any]:
+    """Historia zmian pracy: wersje (ID wersji, data, kto, źródło — np.
+    moduł redagowania albo API / MCP z nazwą aplikacji — i komentarz).
+    Najnowsza pierwsza. ID wersji podaj w przywroc_wersje_pracy."""
+    return await tools.historia_pracy(await _client(ctx), typ, id)
+
+
+async def przywroc_wersje_pracy(
+    ctx: Context,
+    typ: str,
+    id: int,
+    wersja: int,
+    zatwierdz: bool = False,
+    token: str | None = None,
+) -> dict[str, Any]:
+    """Przywróć wcześniejszą wersję pracy (pola, autorów, pliki) — tak jak
+    przycisk „Przywróć tę wersję” w module redagowania. Podgląd pokazuje,
+    co się zmieni."""
+    return await tools.przywroc_wersje_pracy(
+        await _client(ctx), typ, id, wersja, zatwierdz, token
+    )
+
+
+przywroc_wersje_pracy.__doc__ += _DWA_KROKI
+
+
+def register_tools(mcp: MCPServer) -> None:
+    """Zarejestruj 18 narzędzi + prompt na danej instancji ``MCPServer``.
+
+    Narzędzia czytające dostają :data:`ADNOTACJE_TYLKO_ODCZYT`, zapisujące
+    (redakcja prac) — :data:`ADNOTACJE_ZAPIS`; obie przez argument
     ``mcp.tool(annotations=...)`` — host podmieniający ``mcp.tool`` musi
     przekazać ``**kwargs`` do oryginału, inaczej adnotacje przepadną.
 
@@ -358,8 +522,13 @@ def register_tools(mcp: MCPServer) -> None:
         zapytanie_autor,
         zapytanie_autorzy,
         djangoql_schema,
+        redakcja_pola,
+        redakcja_dopasuj,
+        historia_pracy,
     ):
         mcp.tool(annotations=ADNOTACJE_TYLKO_ODCZYT)(narzedzie)
+    for narzedzie in (utworz_prace, zmien_prace, dolacz_plik, przywroc_wersje_pracy):
+        mcp.tool(annotations=ADNOTACJE_ZAPIS)(narzedzie)
     mcp.prompt(
         name="zloz_zapytanie_djangoql",
         description=(

@@ -222,20 +222,45 @@ class BppClient:
             return {"auth": self._auth_tuple}
         return {}
 
-    async def _request(self, full: httpx.URL, *, retry_5xx: bool = True) -> Any:
-        """Wykonaj GET z retry×N i backoffem. Zwraca zdeserializowany JSON.
+    async def _request(
+        self,
+        full: httpx.URL,
+        *,
+        retry_5xx: bool = True,
+        method: str = "GET",
+        json: Any = None,
+        files: dict | None = None,
+        data: dict | None = None,
+        akceptuj_400: bool = False,
+    ) -> Any:
+        """Wykonaj żądanie i zwróć zdeserializowany JSON.
 
-        ``retry_5xx=False`` wyłącza ponawianie na 5xx (błąd sieci nadal jest
-        ponawiany) — używane przez zapytania DjangoQL, bo 503 = deterministyczny
-        ``statement_timeout``, więc ponawianie tylko 3× re-uruchamiałoby ten sam
-        wolny SQL.
+        GET: retry×N z backoffem. ``retry_5xx=False`` wyłącza ponawianie na 5xx
+        (błąd sieci nadal jest ponawiany) — używane przez zapytania DjangoQL,
+        bo 503 = deterministyczny ``statement_timeout``, więc ponawianie tylko
+        3× re-uruchamiałoby ten sam wolny SQL.
+
+        Inne metody (POST redakcji) NIE są ponawiane: zapis nie jest
+        idempotentny, a błąd sieci po wysłaniu żądania nie mówi, czy serwer
+        go wykonał.
+
+        ``akceptuj_400=True`` — odpowiedź 400 z ciałem JSON wraca jak sukces
+        (API redakcji BPP zwraca w niej ``bledy`` do pokazania modelowi; obcięty
+        komunikat ``BppError`` zgubiłby np. listę kandydatów).
         """
         auth_kwargs = self._auth_kwargs()
+        if json is not None:
+            auth_kwargs["json"] = json
+        if files is not None:
+            auth_kwargs["files"] = files
+        if data is not None:
+            auth_kwargs["data"] = data
+        proby = self._max_retries + 1 if method == "GET" else 1
         ostatni: Exception | None = None
-        for proba in range(self._max_retries + 1):
+        for proba in range(proby):
             async with self._sem:
                 try:
-                    resp = await self._client.get(full, **auth_kwargs)
+                    resp = await self._client.request(method, full, **auth_kwargs)
                 except httpx.HTTPError as exc:
                     # Błąd transportu (connect/read/timeout) — kwalifikuje do retry.
                     ostatni = exc
@@ -255,6 +280,11 @@ class BppClient:
                             raise blad_5xx
                         ostatni = blad_5xx
                     else:
+                        if akceptuj_400 and resp.status_code == 400:
+                            try:
+                                return resp.json()
+                            except ValueError:
+                                pass  # nie-JSON: zwykły BppError poniżej
                         try:
                             resp.raise_for_status()
                         except httpx.HTTPStatusError as exc:
@@ -276,10 +306,16 @@ class BppClient:
                                 payload=payload,
                             ) from exc
                         return resp.json()
-            if proba < self._max_retries:
+            if proba < proby - 1:
                 await asyncio.sleep(self._backoff_base * (proba + 1))
+        if method != "GET":
+            raise BppNetworkError(
+                f"Żądanie {method} {full} nie powiodło się ({ostatni}). Nie "
+                "ponawiam — sprawdź (np. historią rekordu), czy zmiana nie "
+                "została jednak zapisana."
+            ) from ostatni
         raise BppNetworkError(
-            f"Nie udało się pobrać {full} po {self._max_retries + 1} próbach: {ostatni}"
+            f"Nie udało się pobrać {full} po {proby} próbach: {ostatni}"
         ) from ostatni
 
     def _slownik_cache(self) -> dict[str, Any]:
@@ -336,6 +372,29 @@ class BppClient:
         if cachowalne:
             cache[klucz] = dane
         return dane
+
+    async def post_json(
+        self,
+        url: str,
+        dane: dict | None = None,
+        *,
+        files: dict | None = None,
+    ) -> Any:
+        """POST do API (redakcja BPP): JSON albo — z ``files`` — multipart
+        (wtedy ``dane`` idą jako pola formularza). Bez ponawiania i bez cache.
+        Odpowiedź 400 z JSON-em wraca jak wynik (``bledy`` dla modelu)."""
+        full = self._full_url(url)
+        if files is not None:
+            return await self._request(
+                full,
+                method="POST",
+                files=files,
+                data={k: _pole_formularza(v) for k, v in (dane or {}).items()},
+                akceptuj_400=True,
+            )
+        return await self._request(
+            full, method="POST", json=dane or {}, akceptuj_400=True
+        )
 
     async def get_paginated(
         self,
@@ -410,3 +469,10 @@ class BppClient:
         if laczna is None:
             laczna = len(zebrane)
         return zebrane, laczna, niepelne
+
+
+def _pole_formularza(wartosc: Any) -> str:
+    """Wartość pola multipart: logiczne jak w JSON-ie (``true``/``false``)."""
+    if isinstance(wartosc, bool):
+        return "true" if wartosc else "false"
+    return "" if wartosc is None else str(wartosc)

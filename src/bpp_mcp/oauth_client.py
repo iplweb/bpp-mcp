@@ -38,6 +38,16 @@ class Metadata:
     token_endpoint: str
     registration_endpoint: str | None
     revocation_endpoint: str | None = None
+    #: Zakresy ogłaszane przez serwer (``scopes_supported``). Prosimy tylko
+    #: o te, które serwer zna: starsza instancja BPP bez zakresu ``write``
+    #: odrzuciłaby logowanie z ``invalid_scope``.
+    scopes_supported: tuple[str, ...] = ("read",)
+
+    def zakres_logowania(self) -> str:
+        """``read`` oraz — gdy serwer go ogłasza — ``write`` (redakcja prac;
+        BPP i tak zezwala na zapis tylko redaktorom)."""
+        zakres = " ".join(z for z in ("read", "write") if z in self.scopes_supported)
+        return zakres or "read"
 
 
 class AuthMode(enum.Enum):
@@ -151,10 +161,16 @@ def discover(base_url: str, *, client: httpx.Client | None = None) -> Metadata:
         resp = cli.get(url)
         resp.raise_for_status()
         data = resp.json()
+        zakresy = data.get("scopes_supported")
         return Metadata(
             authorization_endpoint=data["authorization_endpoint"],
             token_endpoint=data["token_endpoint"],
             registration_endpoint=data.get("registration_endpoint"),
+            scopes_supported=(
+                tuple(str(z) for z in zakresy)
+                if isinstance(zakresy, list)
+                else ("read",)
+            ),
         )
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         # ValueError łapie też JSONDecodeError (HTML zamiast JSON), KeyError —
@@ -389,7 +405,7 @@ def login(
                 "response_type": "code",
                 "client_id": client_id,
                 "redirect_uri": redirect_uri,
-                "scope": "read",
+                "scope": meta.zakres_logowania(),
                 "state": state,
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
