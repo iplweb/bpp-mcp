@@ -35,6 +35,7 @@ wymaga ponownego połączenia).
 | `utworz_prace(typ, dane, autorzy?, zatwierdz=False, token?)` | dodaj pracę |
 | `zmien_prace(typ, id, zmiany?, autorzy?, zatwierdz=False, token?)` | popraw pola i/lub listę autorów |
 | `dolacz_plik(typ, id, sciezka? \| plik_base64? + nazwa_pliku?, rodzaj?, tryb_dostepu?, zatwierdz=False, token?)` | dołącz plik (PDF) do rekordu |
+| `analizuj_pdf(sciezka? \| plik_base64? + nazwa_pliku?, dopasuj=True)` | metadane z PDF-a (GROBID) + dopasowanie z bazą — bez zapisu |
 | `historia_pracy(typ, id)` | wersje rekordu: kto, kiedy, skąd |
 | `przywroc_wersje_pracy(typ, id, wersja, zatwierdz=False, token?)` | cofnij rekord do wcześniejszej wersji |
 
@@ -46,7 +47,15 @@ podglądu, ze zmienioną treścią albo po równoległej zmianie rekordu.
 Każdy zapis trafia do historii rekordu z nazwiskiem użytkownika i nazwą
 aplikacji — można go cofnąć narzędziem albo w module redagowania.
 
-`sciezka` w `dolacz_plik` działa tylko w lokalnym bpp-mcp (stdio); serwer
+`analizuj_pdf` wysyła PDF do usługi GROBID działającej przy BPP i zwraca
+tytuł, autorów (z ORCID i afiliacjami), DOI, czasopismo, rok, tom, strony,
+streszczenie i słowa kluczowe, a przy `dopasuj=true` od razu kandydatów
+autorów, źródła i możliwe duplikaty z bazy. Działa tylko na instalacjach
+z włączonym GROBID-em (`DJANGO_BPP_GROBID_URL`); na pozostałych BPP
+odpowiada czytelnym błędem, a serwer `/mcp` wbudowany w BPP w ogóle nie
+pokazuje tego narzędzia.
+
+`sciezka` w `dolacz_plik` i `analizuj_pdf` działa tylko w lokalnym bpp-mcp (stdio); serwer
 hostowany przyjmuje wyłącznie `plik_base64`. Narzędzia zapisujące mają
 `readOnlyHint: false`, więc klient może prosić o potwierdzenie wywołania.
 

@@ -795,6 +795,34 @@ async def dolacz_plik(
     )
 
 
+async def analizuj_pdf(
+    client: BppClient,
+    sciezka: str | None = None,
+    plik_base64: str | None = None,
+    nazwa_pliku: str | None = None,
+    dopasuj: bool = True,
+) -> dict[str, Any]:
+    """Metadane pracy z PDF-a (GROBID po stronie BPP) + dopasowanie z bazą.
+
+    Niczego nie zapisuje. BPP odpowiada 404, gdy instalacja nie ma GROBID-a.
+    """
+    pola: dict[str, Any] = {} if dopasuj else {"dopasuj": False}
+    if sciezka:
+        bajty, nazwa = _wczytaj_plik_lokalny(client, sciezka)
+        nazwa = nazwa_pliku or nazwa
+        return await client.post_json(
+            "redakcja/pdf/", pola, files={"plik": (nazwa, bajty, "application/pdf")}
+        )
+    if not plik_base64:
+        raise BppError("Podaj 'plik_base64' (z 'nazwa_pliku') albo 'sciezka'.")
+    if len(plik_base64) > MAKS_ROZMIAR_PLIKU * 4 // 3 + 4:
+        raise BppError("Plik jest za duży — limit to 50 MB.")
+    return await client.post_json(
+        "redakcja/pdf/",
+        {**pola, "plik_base64": plik_base64, "nazwa_pliku": nazwa_pliku or "plik.pdf"},
+    )
+
+
 async def historia_pracy(client: BppClient, typ: str, id: int | str) -> dict[str, Any]:
     return await client.get_json(
         f"redakcja/{_typ_redakcji(typ)}/{_rekord_id(id)}/historia/", use_cache=False

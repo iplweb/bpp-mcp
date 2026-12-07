@@ -455,6 +455,28 @@ async def dolacz_plik(
 dolacz_plik.__doc__ += _DWA_KROKI
 
 
+async def analizuj_pdf(
+    ctx: Context,
+    sciezka: str | None = None,
+    plik_base64: str | None = None,
+    nazwa_pliku: str | None = None,
+    dopasuj: bool = True,
+) -> dict[str, Any]:
+    """Odczytaj metadane pracy z PDF-a usługą GROBID na serwerze BPP: tytuł,
+    autorzy (z ORCID i afiliacjami), DOI, czasopismo (ISSN), rok, tom, numer,
+    strony, wydawca, ISBN, streszczenie, słowa kluczowe, język. Przy
+    dopasuj=true (domyślnie) od razu dopasowuje autorów, źródło i możliwe
+    duplikaty z bazą — jak redakcja_dopasuj. Niczego nie zapisuje. Użyj na
+    początku „wrzuć ten PDF do bazy”, zamiast przepisywać dane z PDF-a
+    samodzielnie; wynik sprawdź z treścią PDF-a, potem utworz_prace.
+    sciezka: plik na dysku użytkownika (tylko lokalny bpp-mcp) ALBO
+    plik_base64 + nazwa_pliku. Działa tylko na instalacjach BPP z GROBID-em
+    i dla redaktorów."""
+    return await tools.analizuj_pdf(
+        await _client(ctx), sciezka, plik_base64, nazwa_pliku, dopasuj
+    )
+
+
 async def historia_pracy(ctx: Context, typ: str, id: int) -> dict[str, Any]:
     """Historia zmian pracy: wersje (ID wersji, data, kto, źródło — np.
     moduł redagowania albo API / MCP z nazwą aplikacji — i komentarz).
@@ -482,7 +504,7 @@ przywroc_wersje_pracy.__doc__ += _DWA_KROKI
 
 
 def register_tools(mcp: MCPServer) -> None:
-    """Zarejestruj 18 narzędzi + prompt na danej instancji ``MCPServer``.
+    """Zarejestruj 19 narzędzi + prompt na danej instancji ``MCPServer``.
 
     Narzędzia czytające dostają :data:`ADNOTACJE_TYLKO_ODCZYT`, zapisujące
     (redakcja prac) — :data:`ADNOTACJE_ZAPIS`; obie przez argument
@@ -524,6 +546,7 @@ def register_tools(mcp: MCPServer) -> None:
         djangoql_schema,
         redakcja_pola,
         redakcja_dopasuj,
+        analizuj_pdf,
         historia_pracy,
     ):
         mcp.tool(annotations=ADNOTACJE_TYLKO_ODCZYT)(narzedzie)

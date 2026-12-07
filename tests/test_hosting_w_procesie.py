@@ -166,7 +166,7 @@ async def _zarejestrowane(rejestruj) -> tuple[set[str], set[str]]:
 
 async def test_register_tools_rejestruje_pelny_zestaw():
     narzedzia, prompty = await _zarejestrowane(register_tools)
-    assert len(narzedzia) == 18
+    assert len(narzedzia) == 19
     assert "zapytanie_rekord" in narzedzia and "djangoql_schema" in narzedzia
     assert prompty == {"zloz_zapytanie_djangoql"}
 

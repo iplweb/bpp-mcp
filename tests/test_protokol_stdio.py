@@ -35,6 +35,7 @@ NARZEDZIA = {
     "djangoql_schema",
     "redakcja_pola",
     "redakcja_dopasuj",
+    "analizuj_pdf",
     "utworz_prace",
     "zmien_prace",
     "dolacz_plik",

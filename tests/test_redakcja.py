@@ -112,6 +112,36 @@ async def test_dolacz_plik_ze_sciezki_lokalnie_multipart(client, tmp_path):
     assert b"true" in zadanie.content  # zatwierdz
 
 
+async def test_analizuj_pdf_base64(client):
+    zakodowany = base64.b64encode(b"%PDF-1.4").decode()
+    with respx.mock(base_url=API_ROOT) as mock:
+        route = mock.post("/redakcja/pdf/").respond(json={"rozpoznano": True})
+        wynik = await tools.analizuj_pdf(
+            client, plik_base64=zakodowany, nazwa_pliku="a.pdf"
+        )
+    assert wynik == {"rozpoznano": True}
+    tresc = json.loads(route.calls.last.request.content)
+    assert tresc == {"plik_base64": zakodowany, "nazwa_pliku": "a.pdf"}
+
+
+async def test_analizuj_pdf_bez_dopasowania_ze_sciezki(client, tmp_path):
+    plik = tmp_path / "praca.pdf"
+    plik.write_bytes(b"%PDF-1.4 tresc")
+    with respx.mock(base_url=API_ROOT) as mock:
+        route = mock.post("/redakcja/pdf/").respond(json={"rozpoznano": True})
+        await tools.analizuj_pdf(client, sciezka=str(plik), dopasuj=False)
+    zadanie = route.calls.last.request
+    assert zadanie.headers["content-type"].startswith("multipart/form-data")
+    assert b"%PDF-1.4 tresc" in zadanie.content
+    assert b'filename="praca.pdf"' in zadanie.content
+    assert b'name="dopasuj"' in zadanie.content
+
+
+async def test_analizuj_pdf_bez_pliku(client):
+    with pytest.raises(BppError, match="plik_base64"):
+        await tools.analizuj_pdf(client)
+
+
 @pytest.mark.parametrize("tryb", [TrybAuth.ZDALNY, TrybAuth.W_PROCESIE])
 async def test_sciezka_zabroniona_na_serwerze(config, tmp_path, tryb):
     """W serwerze hostowanym ścieżka wskazywałaby dysk SERWERA."""

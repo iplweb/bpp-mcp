@@ -3,7 +3,7 @@ jako zapis.
 
 Klienci MCP traktują narzędzie bez ``readOnlyHint: true`` jak zapisujące —
 ChatGPT (developer mode) każe wtedy użytkownikowi potwierdzać KAŻDE wywołanie.
-Czternaście narzędzi niczego nie zmienia i niesie adnotacje
+Piętnaście narzędzi niczego nie zmienia i niesie adnotacje
 z :data:`bpp_mcp.server.ADNOTACJE_TYLKO_ODCZYT`; cztery narzędzia redakcji
 prac (:data:`ZAPISUJACE`) — :data:`bpp_mcp.server.ADNOTACJE_ZAPIS`, bo dla nich
 potwierdzenie przez klienta jest pożądane.
@@ -38,7 +38,7 @@ OCZEKIWANE_ZAPIS_NA_DRUCIE = {
     "openWorldHint": False,
 }
 ZAPISUJACE = {"utworz_prace", "zmien_prace", "dolacz_plik", "przywroc_wersje_pracy"}
-LICZBA_NARZEDZI = 18
+LICZBA_NARZEDZI = 19
 
 
 async def _narzedzia_po_protokole(mcp: MCPServer):
