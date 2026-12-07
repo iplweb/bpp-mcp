@@ -1,9 +1,12 @@
-"""Każde narzędzie bpp-mcp ogłasza się klientowi jako TYLKO DO ODCZYTU.
+"""Narzędzia czytające ogłaszają się jako TYLKO DO ODCZYTU, zapisujące —
+jako zapis.
 
 Klienci MCP traktują narzędzie bez ``readOnlyHint: true`` jak zapisujące —
 ChatGPT (developer mode) każe wtedy użytkownikowi potwierdzać KAŻDE wywołanie.
-Żadne narzędzie bpp-mcp niczego nie zmienia, więc wszystkie 11 niesie
-adnotacje z :data:`bpp_mcp.server.ADNOTACJE_TYLKO_ODCZYT`.
+Piętnaście narzędzi niczego nie zmienia i niesie adnotacje
+z :data:`bpp_mcp.server.ADNOTACJE_TYLKO_ODCZYT`; cztery narzędzia redakcji
+prac (:data:`ZAPISUJACE`) — :data:`bpp_mcp.server.ADNOTACJE_ZAPIS`, bo dla nich
+potwierdzenie przez klienta jest pożądane.
 
 Sprawdzamy po protokole (``tools/list`` przez klienta w procesie), a nie przez
 ``_tool_manager``: liczy się to, co zobaczy klient. Drugi test pilnuje, że
@@ -28,6 +31,14 @@ OCZEKIWANE_NA_DRUCIE = {
     "idempotentHint": True,
     "openWorldHint": False,
 }
+OCZEKIWANE_ZAPIS_NA_DRUCIE = {
+    "readOnlyHint": False,
+    "destructiveHint": False,
+    "idempotentHint": False,
+    "openWorldHint": False,
+}
+ZAPISUJACE = {"utworz_prace", "zmien_prace", "dolacz_plik", "przywroc_wersje_pracy"}
+LICZBA_NARZEDZI = 19
 
 
 async def _narzedzia_po_protokole(mcp: MCPServer):
@@ -37,18 +48,22 @@ async def _narzedzia_po_protokole(mcp: MCPServer):
 
 
 def _sprawdz_adnotacje(narzedzia) -> None:
-    assert len(narzedzia) == 11
+    assert len(narzedzia) == LICZBA_NARZEDZI
     bez_adnotacji = [n.name for n in narzedzia if n.annotations is None]
     assert not bez_adnotacji, f"narzędzia bez adnotacji: {bez_adnotacji}"
     for narzedzie in narzedzia:
-        assert narzedzie.annotations.read_only_hint is True, narzedzie.name
+        oczekiwane = (
+            OCZEKIWANE_ZAPIS_NA_DRUCIE
+            if narzedzie.name in ZAPISUJACE
+            else OCZEKIWANE_NA_DRUCIE
+        )
         assert (
             narzedzie.annotations.model_dump(by_alias=True, exclude_none=True)
-            == OCZEKIWANE_NA_DRUCIE
+            == oczekiwane
         ), narzedzie.name
 
 
-async def test_kazde_narzedzie_jest_tylko_do_odczytu():
+async def test_adnotacje_odczytu_i_zapisu():
     mcp = MCPServer("test-adnotacji")
     register_tools(mcp)
 
@@ -79,5 +94,5 @@ async def test_adnotacje_docieraja_do_hosta_z_owinietym_tool():
     register_tools(mcp)
 
     # Kontrola, że test naprawdę przeszedł przez wrapper hosta.
-    assert len(owiniete) == 11
+    assert len(owiniete) == LICZBA_NARZEDZI
     _sprawdz_adnotacje(await _narzedzia_po_protokole(mcp))
